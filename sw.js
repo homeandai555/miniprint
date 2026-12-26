@@ -1,5 +1,5 @@
 // غيّر الرقم عند كل إصدار جديد.
-const V = 'miniprint-5';
+const V = 'miniprint-6';
 const FILES = ['./', 'style.css', 'manifest.webmanifest', ...['app', 'calibrate', 'exif', 'geometry', 'layout', 'looks', 'png', 'render', 'store', 'ui'].map((f) => `js/${f}.js`), 'icons/180.png', 'icons/192.png', 'icons/512.png', 'samples/beach.svg', 'samples/swing.svg', 'samples/dunes.svg'];
 const FONTS = ['fonts/playpen-arabic.woff2', 'fonts/caveat-latin.woff2', ...['alexandria', 'plex-400', 'plex-500', 'plex-600', 'ruqaa'].flatMap((f) => [`fonts/${f}-arabic.woff2`, `fonts/${f}-latin.woff2`])];
 self.addEventListener('install', (e) => e.waitUntil((async () => {

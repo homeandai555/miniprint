@@ -21,7 +21,7 @@ export const TEMPLATES = [
   { id: '9a', n: 9, name: 'شبكة من تسع', cells: grid(3, 3) },
   { id: 'strip', n: 4, name: 'شريطان للقص', strip: true },
 ];
-export const COLLAGE = { tpl: null, land: true, gap: 3, round: 0, bg: 'white', cap: '', cal: '', date: '', font: 'ruqaa' };
+export const COLLAGE = { tpl: null, land: true, gap: 3, round: 0, bg: 'white', cap: '', cal: '', date: '', font: 'ruqaa', copies: 1 };
 
 /** القالب المختار، أو الأنسب لعدد الصور. */
 export function templateFor(id, count) {
@@ -42,15 +42,22 @@ function cellsFor(tpl, n) {
   return out;
 }
 
-/** أرقام الصور في كل ورقة. null = مكان فارغ. */
-export function pagesOf(doc, count, odd = 'repeat') {
-  const step = { mini: 2, full: 1, collage: templateFor(doc.collage.tpl, count).n }[doc.format], out = [];
-  for (let i = 0; i < count; i += step) {
-    const p = Array.from({ length: Math.min(step, count - i) }, (_, k) => i + k);
-    if (doc.format === 'mini' && p.length < 2) p.push(odd === 'repeat' ? i : null);
+export const MAX_COPIES = 10;
+export const copiesOf = (items) => items.map((i) => i.n || 1);
+/**
+ * أرقام الصور في كل ورقة. null = مكان فارغ.
+ * copies: عدد نسخ كل صورة (أو عدد الصور). في الكولاج تتكرر الأوراق نفسها بدل الصور.
+ */
+export function pagesOf(doc, copies, odd = 'repeat') {
+  const list = typeof copies === 'number' ? Array(copies).fill(1) : copies, count = list.length, collage = doc.format === 'collage';
+  const seq = list.flatMap((n, i) => Array(collage ? 1 : n).fill(i)), out = [];
+  const step = { mini: 2, full: 1, collage: templateFor(doc.collage.tpl, count).n }[doc.format];
+  for (let i = 0; i < seq.length; i += step) {
+    const p = seq.slice(i, i + step);
+    if (doc.format === 'mini' && p.length < 2) p.push(odd === 'repeat' ? p[0] : null);
     out.push(p);
   }
-  return out;
+  return collage ? Array.from({ length: doc.collage.copies || 1 }, () => out).flat() : out;
 }
 
 const paper = (land) => (land ? { w: SHEET.w, h: SHEET.h } : { w: SHEET.h, h: SHEET.w });

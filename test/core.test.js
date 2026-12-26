@@ -92,6 +92,14 @@ test('الصورة الكاملة تملأ الورقة، والميني يبق�
   assert.deepEqual(L.pagesOf(doc('mini'), 3, 'blank'), [[0, 1], [2, null]]);
   assert.equal(L.pagesOf(doc('full'), 3).length, 3);
 });
+test('النسخ تتوزع على الأوراق، وفي الكولاج تتكرر الورقة كلها', () => {
+  assert.deepEqual(L.pagesOf(doc('mini'), [2, 1, 3]), [[0, 0], [1, 2], [2, 2]]);
+  assert.deepEqual(L.pagesOf(doc('mini'), [1, 2], 'blank'), [[0, 1], [1, null]]);
+  assert.deepEqual(L.pagesOf(doc('mini'), [1, 2]), [[0, 1], [1, 1]]);
+  assert.deepEqual(L.pagesOf(doc('full'), [2, 1]), [[0], [0], [1]]);
+  assert.deepEqual(L.pagesOf(doc('collage', { copies: 2 }), [3, 1, 1]), [[0, 1, 2], [0, 1, 2]]);
+  assert.deepEqual(L.copiesOf([it(), it({ n: 4 })]), [1, 4]);
+});
 test('قص كل مقاس مستقل عن الآخر', () => {
   const p = it({ z: 1.5, x: 2 }), img = { width: 4000, height: 3000 };
   Object.assign(p, L.cropPatch(p, 'full', { w: 148, h: 100 }, img, 2, 10, 5));

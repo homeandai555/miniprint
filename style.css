@@ -87,6 +87,13 @@ header .next { justify-content: center; border-radius: 14px; background: var(--i
 .tpls [aria-pressed=true] { border-color: var(--red); background: #fff; } .tpls svg { stroke: none; fill: #a79d99; } .tpls [aria-pressed=true] svg { fill: var(--ink); }
 .opts .dim { font-size: 14px; } .opts .two .seg { margin-top: 4px; } .opts .two { grid-template-columns: 3fr 2fr; } .opts .two button { font-size: 14px; } .opts .seg { background: var(--bg); }
 .soft:disabled { opacity: .45; }
+.thumbs button { position: relative; -webkit-touch-callout: none; touch-action: pan-x; } .thumbs canvas { pointer-events: none; }
+.sorting [data-i] { transition: transform .16s; } .sorting .held { transition: none; z-index: 2; cursor: grabbing; } .held canvas { box-shadow: 0 6px 14px rgb(40 25 20 / .4); }
+[data-copies]:not([data-copies='']) { position: relative; }
+[data-copies]:not([data-copies=''])::after { content: attr(data-copies); position: absolute; top: -3px; left: -3px; min-width: 24px; padding: 0 5px; border-radius: 11px; background: var(--ink); color: #fff; font: 600 13px/22px 'IBM Plex Sans Arabic', system-ui, sans-serif; text-align: center; direction: ltr; }
+.slot[data-copies]::after { top: 8px !important; left: 8px !important; font-size: 16px !important; line-height: 30px !important; min-width: 38px !important; border-radius: 15px !important; }
+.count { display: flex; align-items: center; gap: 10px; } .count p { flex: 1; } .count p b, .count p small { display: block; } .count b { font-weight: 600; font-size: 15px; } .count small { font-size: 14px; color: var(--mut); }
+.count .stepper { flex: none; padding: 0; gap: 4px; } .count output { min-width: 30px; text-align: center; } .stepper button:disabled { opacity: .4; }
 .line { display: flex; align-items: center; gap: 12px; } .line input { flex: 1; } .line button { flex: none; }
 .frames { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .frames button { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; }

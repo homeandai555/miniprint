@@ -3,7 +3,7 @@ export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const I = {
   back: 'M9 5l7 7-7 7', go: 'M15 5l-7 7 7 7', ruler: 'M4 17V7h16v10zM8 7v4M12 7v6M16 7v4', photo: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9h.01',
   lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', save: 'M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14', plus: 'M12 5v14M5 12h14',
-  grid: 'M4 4h16v16H4zM13 4v16M13 12h7', crop: 'M7 2v15h15M2 7h15v15', look: 'M12 3a9 9 0 1 0 0 18V3zM12 8h7M12 12h9M12 16h7', frame: 'M5 3h14v18H5zM8 6h8v9H8z', text: 'M5 7V5h14v2M12 5v14M9 19h6',
+  copies: 'M8 8h12v13H8zM16 8V3H4v13h4', grid: 'M4 4h16v16H4zM13 4v16M13 12h7', crop: 'M7 2v15h15M2 7h15v15', look: 'M12 3a9 9 0 1 0 0 18V3zM12 8h7M12 12h9M12 16h7', frame: 'M5 3h14v18H5zM8 6h8v9H8z', text: 'M5 7V5h14v2M12 5v14M9 19h6',
 };
 export const icon = (n, s = 24) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24"><path d="${I[n]}"/></svg>`;
 export const seg = (name, opts, val, label) => `<div class="seg" role="group" aria-label="${label}" data-seg="${name}">${opts.map((o) => `<button type="button" data-v="${o.id}" aria-pressed="${o.id === val}">${o.name}</button>`).join('')}</div>`;
