@@ -14,6 +14,7 @@ const UI = '"IBM Plex Sans Arabic", -apple-system, system-ui, sans-serif';
 // خطوط العبارة. size بالملم، وهو مضبوط لتبدو الخطوط متقاربة الحجم.
 export const FONTS = [
   { id: 'ruqaa', name: 'رقعة', css: '"Aref Ruqaa", "Diwan Thuluth", serif', weight: 400, size: 5.2 },
+  { id: 'hand', name: 'خط يد', css: 'Caveat, "Playpen Sans Arabic", cursive', weight: 400, size: 4.9 },
   { id: 'alexandria', name: 'عريض', css: 'Alexandria, system-ui, sans-serif', weight: 600, size: 3.9 },
   { id: 'plex', name: 'بسيط', css: UI, weight: 500, size: 4.3 },
 ];

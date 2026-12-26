@@ -13,6 +13,6 @@ npm test
 
 عند كل إصدار جديد غيّر الرقم في أول `sw.js`.
 
-الخطوط: Alexandria و IBM Plex Sans Arabic و Aref Ruqaa، بترخيص SIL OFL المرفق في `fonts/`.
+الخطوط: Alexandria و IBM Plex Sans Arabic و Aref Ruqaa و Playpen Sans Arabic و Caveat، بترخيص SIL OFL المرفق في `fonts/`.
 
 مشروع شخصي غير تابع لشركتي Canon أو Fujifilm.

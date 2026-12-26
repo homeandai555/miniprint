@@ -60,3 +60,10 @@ test('الطوابع: شدة صفر لا تغيّر، والرمادي بلا ل
   const d = applyLook(im(), 'mono', 1).data;
   assert.ok(Math.max(d[0], d[1], d[2]) - Math.min(d[0], d[1], d[2]) < 8);
 });
+test('ملف العمل دون إنترنت سليم، وكل ملفاته موجودة', async () => {
+  const { readFileSync, existsSync, readdirSync } = await import('node:fs');
+  const root = new URL('../', import.meta.url), src = readFileSync(new URL('sw.js', root), 'utf8');
+  const list = new Function('self', src + '\nreturn [...FILES, ...FONTS];')({ addEventListener() {} });
+  for (const f of list) assert.ok(existsSync(new URL(f, root)), f);
+  for (const d of ['js', 'fonts']) for (const f of readdirSync(new URL(d, root))) if (!f.endsWith('.txt')) assert.ok(list.includes(`${d}/${f}`), f);
+});
