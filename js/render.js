@@ -12,7 +12,7 @@ export const FRAMES = [
 ];
 const HAND = '"Aref Ruqaa", "Diwan Thuluth", serif';
 const UI = '"IBM Plex Sans Arabic", -apple-system, system-ui, sans-serif';
-export const fontsReady = () => Promise.all([document.fonts.load(`20px ${HAND}`, 'يوم'), document.fonts.load(`600 20px ${UI}`, 'يوم 1')]).catch(() => {});
+export const fontsReady = () => Promise.all([`20px ${HAND}`, `20px ${UI}`, `600 20px ${UI}`].map((f) => document.fonts.load(f, 'يوم Aa 1'))).catch(() => {});
 
 export function formatDate(iso, cal) {
   const [y, m, d] = iso.split('-').map(Number);
