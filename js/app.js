@@ -1,6 +1,6 @@
 import { CARD, SHEET, SLOTS, place, windowSize } from './geometry.js';
 import { LOOKS, applyLook } from './looks.js';
-import { FRAMES, cardCanvas, photoSheet, fontsReady } from './render.js';
+import { FRAMES, FONTS, cardCanvas, photoSheet, fontsReady } from './render.js';
 import { canvasToPng } from './png.js';
 import { photoDate } from './exif.js';
 import * as store from './store.js';
@@ -43,7 +43,7 @@ async function importFiles(files, replace) {
       const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
       const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', .93));
       const id = crypto.randomUUID?.() || Date.now() + '-' + Math.random();
-      const it = { id, land: c.width > c.height, z: 1, x: 0, y: 0, look: 'classic', amt: 80, frame: 'white', cap: '', cal: 'g', date: photoDate(await f.slice(0, 262144).arrayBuffer()) || today(f.lastModified) };
+      const it = { id, land: c.width > c.height, z: 1, x: 0, y: 0, look: 'classic', amt: 80, frame: 'white', cap: '', font: store.get('font'), cal: 'g', date: photoDate(await f.slice(0, 262144).arrayBuffer()) || today(f.lastModified) };
       c.width = 0;
       await store.putPhoto(id, await blob.arrayBuffer());
       fresh.push(it);
@@ -109,7 +109,7 @@ function edit() {
 <div class="table"><canvas class="card" tabindex="0" role="img" aria-label="البطاقة. اسحب الصورة لتحريكها، أو استخدم الأسهم"></canvas></div>
 <div class="thumbs"></div><section class="panel"><div class="opts"></div><nav>${TOOLS.map(([id, n]) => `<button type="button" data-tool="${id}">${icon(id)}${n}</button>`).join('')}</nav></section></div>`;
   const cv = $('canvas.card'), table = $('.table'), opts = $('.opts');
-  let im = null, frame = 0, width = 200, load = 0;
+  let im = null, frame = 0, width = 200, load = 0, closeTip = null;
   const it = () => items[cur];
   const paint = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (im && cv.isConnected) cardCanvas(it(), im, width, cv); }); };
   const change = (o) => { Object.assign(it(), o); persist(); paint(); };
@@ -138,10 +138,10 @@ function edit() {
     (async () => { for (const [i, k] of items.entries()) { try { const c = $(`[data-i="${i}"] canvas`); if (!c) return; square(c, await image(k.id), 96); } catch { /* تظهر فارغة */ } } })();
   }
   const square = (c, m, s) => { const k = Math.max(s / m.width, s / m.height); c.width = c.height = s; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(m, (s - m.width * k) / 2, (s - m.height * k) / 2, m.width * k, m.height * k); return x; };
-  const all = (keys) => {
-    const old = items.map((x) => ({ ...x })), src = it();
+  const all = (keys, src = it()) => {
+    const old = items.map((x) => ({ ...x }));
     items.forEach((x) => keys.forEach((k) => { x[k] = src[k]; })); persist();
-    toast('طُبّق على كل الصور', 'تراجع', () => { items.forEach((x) => { const o = old.find((q) => q.id === x.id); if (o) keys.forEach((k) => { x[k] = o[k]; }); }); persist(); if (cv.isConnected) { panel(); paint(); } });
+    closeTip = toast('طُبّق على كل الصور', 'تراجع', () => { items.forEach((x) => { const o = old.find((q) => q.id === x.id); if (o) keys.forEach((k) => { x[k] = o[k]; }); }); persist(); if (cv.isConnected) { panel(); paint(); } });
   };
   function remove() {
     const gone = items[cur], at = cur; items.splice(cur, 1); persist();
@@ -171,12 +171,19 @@ function edit() {
       $$('[data-frame]').forEach((b) => { b.onclick = () => { change({ frame: b.dataset.frame }); press(opts, 'frame', b.dataset.frame); }; });
       $('#all').onclick = () => all(['frame']);
     } else {
-      opts.innerHTML = `<div class="pair"><div><label for="cap">عبارة أسفل الصورة</label><input id="cap" type="text" maxlength="28" enterkeyhint="done" autocomplete="off" placeholder="مثال: أول يوم مدرسة"></div><div><label for="date">التاريخ</label><input id="date" type="date"></div></div>${seg('cal', CALS, k.cal, 'التقويم')}`;
+      opts.innerHTML = `<div class="pair"><div><label for="cap">عبارة أسفل الصورة</label><input id="cap" type="text" maxlength="28" enterkeyhint="done" autocomplete="off" placeholder="مثال: أول يوم مدرسة"></div><div><label for="date">التاريخ</label><input id="date" type="date"></div></div>${seg('font', FONTS, k.font || 'ruqaa', 'خط العبارة')}${seg('cal', CALS, k.cal, 'التقويم')}`;
       const cap = $('#cap'), date = $('#date'); cap.value = k.cap; date.value = k.date; date.disabled = !k.cal;
       cap.oninput = () => change({ cap: cap.value });
       cap.onkeydown = (e) => { if (e.key === 'Enter') cap.blur(); };
       date.onchange = () => { if (date.value) change({ date: date.value }); else date.value = k.date; };
-      $$('[data-seg=cal] button').forEach((b) => { b.onclick = () => { change({ cal: b.dataset.v }); press(opts, 'v', b.dataset.v); date.disabled = !b.dataset.v; }; });
+      $$('[data-seg=font] button').forEach((b) => {
+        b.onclick = () => {
+          // الصور القادمة تبدأ بآخر خط اختاره المستخدم
+          change({ font: b.dataset.v }); store.set('font', b.dataset.v); press($('[data-seg=font]'), 'v', b.dataset.v);
+          if (items.some((x) => (x.font || 'ruqaa') !== b.dataset.v)) closeTip = toast('تغيّر خط هذه الصورة', 'تطبيق على الكل', () => { all(['font'], k); panel(); paint(); });
+        };
+      });
+      $$('[data-seg=cal] button').forEach((b) => { b.onclick = () => { change({ cal: b.dataset.v }); press($('[data-seg=cal]'), 'v', b.dataset.v); date.disabled = !b.dataset.v; }; });
     }
   }
   $$('[data-tool]').forEach((b) => { b.onclick = () => { tool = b.dataset.tool; panel(); }; });
@@ -202,7 +209,7 @@ function edit() {
   cv.onpointerup = cv.onpointercancel = (e) => { pts.delete(e.pointerId); start(); };
   cv.addEventListener('wheel', (e) => { e.preventDefault(); if (im) move(it().z * Math.exp(-e.deltaY / 400), it().x, it().y); }, { passive: false });
   cv.onkeydown = (e) => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d && im) { e.preventDefault(); move(it().z, it().x + d[0], it().y + d[1]); } };
-  leave = () => { ro.disconnect(); };
+  leave = () => { ro.disconnect(); closeTip?.(); };
   fontsReady().then(paint); thumbs(); select(cur);
 }
 

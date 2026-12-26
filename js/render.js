@@ -10,9 +10,14 @@ export const FRAMES = [
   { id: 'sun', name: 'أصفر', bg: '#f5d36b', ink: INK },
   { id: 'dots', name: 'منقّط', bg: '#ffffff', ink: INK, dots: '#e2574c' },
 ];
-const HAND = '"Aref Ruqaa", "Diwan Thuluth", serif';
 const UI = '"IBM Plex Sans Arabic", -apple-system, system-ui, sans-serif';
-export const fontsReady = () => Promise.all([`20px ${HAND}`, `20px ${UI}`, `600 20px ${UI}`].map((f) => document.fonts.load(f, 'يوم Aa 1'))).catch(() => {});
+// خطوط العبارة. size بالملم، وهو مضبوط لتبدو الخطوط متقاربة الحجم.
+export const FONTS = [
+  { id: 'ruqaa', name: 'رقعة', css: '"Aref Ruqaa", "Diwan Thuluth", serif', weight: 400, size: 5.2 },
+  { id: 'alexandria', name: 'عريض', css: 'Alexandria, system-ui, sans-serif', weight: 600, size: 3.9 },
+  { id: 'plex', name: 'بسيط', css: UI, weight: 500, size: 4.3 },
+];
+export const fontsReady = () => Promise.all([...FONTS.map((f) => `${f.weight} 20px ${f.css}`), `20px ${UI}`, `600 20px ${UI}`].map((f) => document.fonts.load(f, 'يوم Aa 1'))).catch(() => {});
 
 export function formatDate(iso, cal) {
   const [y, m, d] = iso.split('-').map(Number);
@@ -52,8 +57,9 @@ function drawCaption(ctx, item, fr) {
   if (!cap && !date) return;
   const cx = CARD.w / 2, mid = 77.5;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'rtl';
-  let size = 5.2;
-  ctx.font = `${size}px ${HAND}`;
+  const f = FONTS.find((k) => k.id === item.font) || FONTS[0];
+  let size = f.size;
+  ctx.font = `${f.weight} ${size}px ${f.css}`;
   const cw = cap ? ctx.measureText(cap).width : 0;
   if (cw > 47) size *= 47 / cw;
   ctx.font = `2.5px ${UI}`;
@@ -63,7 +69,7 @@ function drawCaption(ctx, item, fr) {
     ctx.fillStyle = fr.bg; ctx.beginPath(); ctx.roundRect(cx - w / 2, mid - h / 2, w, h, 2); ctx.fill();
   }
   ctx.fillStyle = fr.ink;
-  if (cap) { ctx.font = `${size}px ${HAND}`; ctx.fillText(cap, cx, date ? mid - 1.9 : mid); }
+  if (cap) { ctx.font = `${f.weight} ${size}px ${f.css}`; ctx.fillText(cap, cx, date ? mid - 1.9 : mid); }
   if (date) { ctx.font = `2.5px ${UI}`; ctx.fillText(date, cx, cap ? mid + 4 : mid); }
 }
 /** بطاقة للعرض على الشاشة، تُدار إذا كانت عرضية. width = عرض البطاقة العمودية ببكسلات الشاشة. */

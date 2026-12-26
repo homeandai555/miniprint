@@ -9,12 +9,15 @@ export const icon = (n, s = 24) => `<svg aria-hidden="true" width="${s}" height=
 export const seg = (name, opts, val, label) => `<div class="seg" role="group" aria-label="${label}" data-seg="${name}">${opts.map((o) => `<button type="button" data-v="${o.id}" aria-pressed="${o.id === val}">${o.name}</button>`).join('')}</div>`;
 export const press = (root, attr, val) => $$(`[data-${attr}]`, root).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
 
-let timer;
+let timer, shown = 0;
+/** تعيد دالة تخفي هذه الرسالة وحدها إن كانت ما زالت ظاهرة. */
 export function toast(msg, action, fn) {
   const t = $('#toast'), b = document.createElement('button');
   t.textContent = msg; t.hidden = false;
   if (action) { b.type = 'button'; b.textContent = action; b.onclick = () => { t.hidden = true; fn(); }; t.append(b); }
   clearTimeout(timer); timer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 3500);
+  const me = ++shown;
+  return () => { if (me === shown) t.hidden = true; };
 }
 /** نافذة سفلية. تعيد قيمة الزر المضغوط أو '' عند الإغلاق. html ثابت، لا يحتوي نصاً من المستخدم. */
 export function sheet(html, setup) {
