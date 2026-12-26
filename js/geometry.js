@@ -45,8 +45,7 @@ export const refine = (fine, diff) => (fine * BANK.w) / (BANK.w + diff);
 export const windowSize = (land) => (land ? { w: CARD.win.h, h: CARD.win.w } : { w: CARD.win.w, h: CARD.win.h });
 
 /** يضمن أن تغطي الصورة النافذة دائماً. x و y بالملم من المركز. */
-export function place(iw, ih, land, z, x, y) {
-  const win = windowSize(land);
+export function place(iw, ih, win, z, x, y) {
   const s = Math.max(win.w / iw, win.h / ih) * z;
   const w = iw * s, h = ih * s, mx = (w - win.w) / 2, my = (h - win.h) / 2;
   const cl = (v, m) => Math.max(-m, Math.min(m, v)) || 0;

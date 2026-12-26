@@ -1,6 +1,7 @@
-import { CARD, SHEET, SLOTS, place, windowSize } from './geometry.js';
+import { CARD, SHEET, windowSize } from './geometry.js';
 import { LOOKS, applyLook } from './looks.js';
-import { FRAMES, FONTS, cardCanvas, photoSheet, fontsReady } from './render.js';
+import { FRAMES, FONTS, cardCanvas, photoSheet, pageCanvas, pageSheet, paperPreview, fontsReady } from './render.js';
+import { FORMATS, TEMPLATES, COLLAGE, templateFor, pagesOf, pageLayout, fullOf, cropOf, cropPatch } from './layout.js';
 import { canvasToPng } from './png.js';
 import { photoDate } from './exif.js';
 import * as store from './store.js';
@@ -26,6 +27,10 @@ async function decode(blob) {
   return im;
 }
 const today = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+/** إعدادات الدفعة: المقاس وتصميم الكولاج. */
+const doc = () => { const c = { ...COLLAGE, ...store.get('collage') }; return { format: store.get('format'), fit: store.get('fit'), collage: { ...c, date: c.date || today() } }; };
+const setCollage = (o) => store.set('collage', { ...store.get('collage'), ...o });
+const newBatch = () => setCollage({ tpl: null, cap: '', cal: '', date: '' }); // النص يخص الدفعة السابقة
 let saving;
 const persist = () => { clearTimeout(saving); saving = setTimeout(flush, 300); };
 const flush = () => { clearTimeout(saving); return store.saveItems(items).catch(() => toast('تعذّر الحفظ. قد تكون مساحة الهاتف ممتلئة')); };
@@ -52,7 +57,7 @@ async function importFiles(files, replace) {
   document.body.classList.remove('busy');
   if (bad) toast(bad === 1 ? 'تعذّر فتح صورة واحدة' : `تعذّر فتح ${bad} من الصور`);
   if (!fresh.length) return;
-  if (replace) { store.dropPhotos(items.map((i) => i.id)).catch(() => {}); items = []; }
+  if (replace) { store.dropPhotos(items.map((i) => i.id)).catch(() => {}); items = []; newBatch(); }
   cur = items.length; items = [...items, ...fresh]; tool = 'crop';
   await flush(); navigator.storage?.persist?.();
   go('edit');
@@ -82,7 +87,7 @@ function home() {
 <div class="hero" aria-hidden="true"></div>
 <div class="acts"><h2>صور العائلة بين يديك</h2>
 <button type="button" class="main" id="choose">${icon('photo')}اختر صورًا من الألبوم</button>
-${n ? `<a class="row" href="#edit"><span><b>أكمل الدفعة الحالية</b><small>${photosText(n)} على ${onSheets(Math.ceil(n / 2))}</small></span>${icon('go', 20)}</a>` : !c ? `<a class="row" href="#calibrate"><span><b>ابدأ بمعايرة الطابعة</b><small>مرة واحدة، لتخرج البطاقات بمقاسها الصحيح</small></span>${icon('go', 20)}</a>` : ''}
+${n ? `<a class="row" href="#edit"><span><b>أكمل الدفعة الحالية</b><small>${photosText(n)} على ${onSheets(pagesOf(doc(), n).length)}</small></span>${icon('go', 20)}</a>` : !c ? `<a class="row" href="#calibrate"><span><b>ابدأ بمعايرة الطابعة</b><small>مرة واحدة، لتخرج البطاقات بمقاسها الصحيح</small></span>${icon('go', 20)}</a>` : ''}
 ${ios ? '<p class="tip">للتثبيت: مشاركة ← إضافة إلى الشاشة الرئيسية. ثبّته قبل المعايرة، فبياناته منفصلة عن Safari.</p>' : ''}
 <p class="tip">${icon('lock', 17)}تُعالَج صورك على هاتفك ولا تُرفع إلى أي خادم</p></div></div>`;
   $('#choose').onclick = pick;
@@ -101,47 +106,98 @@ async function sample(f) { const im = new Image(); im.src = `samples/${f}.svg`; 
 
 // ---------- التحرير
 const TOOLS = [['crop', 'القص'], ['look', 'الطابع'], ['frame', 'الإطار'], ['text', 'النص']];
+const GRID_TOOLS = [['grid', 'القالب'], ['crop', 'القص'], ['look', 'الطابع'], ['frame', 'الخلفية'], ['text', 'النص']];
+const NAMES = { mini: 'بطاقات ميني', full: 'صورة كاملة', collage: 'كولاج' };
+/** رسم صغير للقالب بأبعاد الورقة. */
+function tplIcon(t, land) {
+  if (t.strip) land = false;
+  const W = land ? 59 : 40, H = land ? 40 : 59, cells = t.strip ? [0, .5].flatMap((x) => [0, 1, 2, 3].map((r) => [x, r / 4, .5, .25])) : t.cells.map(([a, b, w, h]) => (land ? [a, b, w, h] : [b, a, h, w]));
+  return `<svg aria-hidden="true" width="${W}" height="${H}">${cells.map(([x, y, w, h]) => `<rect x="${x * W + 1}" y="${y * H + 1}" width="${w * W - 2}" height="${h * H - 2}" rx="1.5"/>`).join('')}</svg>`;
+}
 const CALS = [{ id: 'g', name: 'ميلادي' }, { id: 'h', name: 'هجري' }, { id: '', name: 'بلا تاريخ' }];
 function edit() {
   if (!items.length) return go('home');
   cur = Math.min(cur, items.length - 1);
-  app.innerHTML = `<div class="edit"><header><a href="#home" aria-label="رجوع">${icon('back')}</a><h1 id="count"></h1><a class="next" href="#print">التالي</a></header>
-<div class="table"><canvas class="card" tabindex="0" role="img" aria-label="البطاقة. اسحب الصورة لتحريكها، أو استخدم الأسهم"></canvas></div>
-<div class="thumbs"></div><section class="panel"><div class="opts"></div><nav>${TOOLS.map(([id, n]) => `<button type="button" data-tool="${id}">${icon(id)}${n}</button>`).join('')}</nav></section></div>`;
+  const { format } = doc(), mini = format === 'mini', full = format === 'full', collage = format === 'collage', tools = collage ? GRID_TOOLS : TOOLS;
+  if (!tools.some(([id]) => id === tool)) tool = 'crop';
+  app.innerHTML = `<div class="edit"><header><a href="#home" aria-label="رجوع">${icon('back')}</a><h1 id="count" class="sr"></h1>${seg('format', FORMATS, format, 'المقاس')}<a class="next" href="#print">التالي</a></header>
+<div class="table"><canvas class="card" tabindex="0" role="img" aria-label="${NAMES[format]}. اسحب الصورة لتحريكها، أو استخدم الأسهم"></canvas></div>
+<div class="thumbs"></div><section class="panel"><div class="opts"></div><nav>${tools.map(([id, n]) => `<button type="button" data-tool="${id}">${icon(id)}${n}</button>`).join('')}</nav></section></div>`;
   const cv = $('canvas.card'), table = $('.table'), opts = $('.opts');
   let im = null, frame = 0, width = 200, load = 0, closeTip = null;
+  const small = new Map(); // نسخ مصغّرة لصور ورقة الكولاج الظاهرة
+  let L = null, hit = null, swapping = false;
   const it = () => items[cur];
-  const paint = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (im && cv.isConnected) cardCanvas(it(), im, width, cv); }); };
+  const page = () => pagesOf(doc(), items.length).find((p) => p.includes(cur));
+  const lay = () => { if (!mini) L = pageLayout(doc(), items, full ? [cur] : page()); };
+  /** نافذة الصورة المختارة على الشاشة بالملم، مع مركزها. */
+  const win = () => {
+    if (mini) { const l = it().land, w = windowSize(l), c = CARD.win; return { ...w, cx: (l ? CARD.h - c.y - c.h : c.x) + w.w / 2, cy: (l ? c.x : c.y) + w.h / 2 }; }
+    const r = (L.photos.find((p) => hit && p.i === hit.i && p.rect.x === hit.rect.x && p.rect.y === hit.rect.y) || L.photos.find((p) => p.i === cur)).rect;
+    return { w: r.w, h: r.h, cx: r.x + r.w / 2, cy: r.y + r.h / 2 };
+  };
+  const crop = () => cropOf(it(), format, win());
+  const whole = () => full && doc().fit === 'all'; // الصورة كلها ظاهرة، فلا قص
+  const draw = () => {
+    if (mini) { if (im) cardCanvas(it(), im, width, cv); return; }
+    lay();
+    const pics = new Map(small); if (im) pics.set(it().id, im);
+    if (full && !im) return;
+    pageCanvas(L, items, pics, format, width, cv, collage && L.photos.some((p) => p.i !== cur) ? cur : null);
+  };
+  async function loadPage() {
+    if (!collage) return;
+    const ids = page().map((i) => items[i].id);
+    for (const id of [...small.keys()]) if (!ids.includes(id)) small.delete(id);
+    for (const id of ids) {
+      if (small.has(id)) continue;
+      try {
+        const m = await image(id), k = Math.min(1, 1100 / Math.max(m.width, m.height)), c = document.createElement('canvas');
+        c.width = m.width * k; c.height = m.height * k; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(m, 0, 0, c.width, c.height);
+        if (!cv.isConnected) return;
+        small.set(id, c); paint();
+      } catch { /* تظهر فارغة */ }
+    }
+  }
+  const paint = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (cv.isConnected && items.length) draw(); }); };
   const change = (o) => { Object.assign(it(), o); persist(); paint(); };
   const move = (z, x, y) => {
     z = Math.min(ZMAX, Math.max(1, z));
-    const p = place(im.width, im.height, it().land, z, x, y);
-    change({ z, x: p.x, y: p.y });
+    if (whole()) return;
+    change(cropPatch(it(), format, win(), im, z, x, y));
     const s = $('#zoom'); if (s) { s.value = z * 100; $('#zv').textContent = Math.round(z * 100) + '%'; }
   };
   const fit = () => {
-    const w = table.clientWidth - 40, h = table.clientHeight - 24, [cw, ch] = it().land ? [CARD.h, CARD.w] : [CARD.w, CARD.h];
+    const w = table.clientWidth - 40, h = table.clientHeight - 24;
+    if (!mini) { lay(); width = Math.min(w / L.w, h / L.h) * L.w; return paint(); }
+    const [cw, ch] = it().land ? [CARD.h, CARD.w] : [CARD.w, CARD.h];
     width = Math.min(w / cw, h / ch) * CARD.w; paint();
   };
   const ro = new ResizeObserver(fit); ro.observe(table);
   async function select(i) {
-    cur = i; const n = ++load;
+    cur = i; hit = null; im = small.get(it().id) || null; const n = ++load;
     $('#count').textContent = `صورة ${i + 1} من ${items.length}`;
-    press(app, 'i', i); panel();
+    press(app, 'i', i); fit(); panel(); loadPage();
     $(`[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     try { const m = await image(it().id); if (n !== load) return; im = m; fit(); if (tool === 'look') panel(); } catch { if (n === load) toast('تعذّر فتح هذه الصورة'); }
   }
   function thumbs() {
     $('.thumbs').innerHTML = items.map((_, i) => `<button type="button" data-i="${i}" aria-label="صورة ${i + 1}"><canvas></canvas></button>`).join('') + `<button type="button" id="more" aria-label="أضف صورًا">${icon('plus', 22)}</button>`;
     $('#more').onclick = pick;
-    $$('[data-i]').forEach((b) => { b.onclick = () => select(+b.dataset.i); });
+    $$('[data-i]').forEach((b) => { b.onclick = () => tap(+b.dataset.i); });
     (async () => { for (const [i, k] of items.entries()) { try { const c = $(`[data-i="${i}"] canvas`); if (!c) return; square(c, await image(k.id), 96); } catch { /* تظهر فارغة */ } } })();
   }
+  function tap(i) {
+    if (!swapping) return select(i);
+    swapping = false; closeTip?.();
+    if (i !== cur) { [items[cur], items[i]] = [items[i], items[cur]]; persist(); thumbs(); }
+    select(i);
+  }
   const square = (c, m, s) => { const k = Math.max(s / m.width, s / m.height); c.width = c.height = s; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(m, (s - m.width * k) / 2, (s - m.height * k) / 2, m.width * k, m.height * k); return x; };
-  const all = (keys, src = it()) => {
-    const old = items.map((x) => ({ ...x }));
-    items.forEach((x) => keys.forEach((k) => { x[k] = src[k]; })); persist();
-    closeTip = toast('طُبّق على كل الصور', 'تراجع', () => { items.forEach((x) => { const o = old.find((q) => q.id === x.id); if (o) keys.forEach((k) => { x[k] = o[k]; }); }); persist(); if (cv.isConnected) { panel(); paint(); } });
+  const all = (keys, src = it(), get = (x) => Object.fromEntries(keys.map((k) => [k, x[k]])), put = (x, v) => Object.assign(x, v)) => {
+    const old = new Map(items.map((x) => [x.id, get(x)])), val = get(src);
+    items.forEach((x) => put(x, val)); persist();
+    closeTip = toast('طُبّق على كل الصور', 'تراجع', () => { items.forEach((x) => { if (old.has(x.id)) put(x, old.get(x.id)); }); persist(); if (cv.isConnected) { panel(); paint(); } });
   };
   function remove() {
     const gone = items[cur], at = cur; items.splice(cur, 1); persist();
@@ -151,64 +207,105 @@ function edit() {
     thumbs(); select(Math.min(at, items.length - 1));
   }
   function panel() {
-    const k = it(); press(app, 'tool', tool); opts.className = 'opts ' + tool;
-    if (tool === 'crop') {
-      opts.innerHTML = `<label for="zoom"><span>التكبير</span><output id="zv" dir="ltr">${Math.round(k.z * 100)}%</output></label><input id="zoom" type="range" min="100" max="${ZMAX * 100}" value="${k.z * 100}"><div class="three"><button type="button" class="soft" id="turn">${k.land ? 'بطاقة طولية' : 'بطاقة عرضية'}</button><button type="button" class="soft" id="reset">إعادة الضبط</button><button type="button" class="soft" id="del">حذف الصورة</button></div>`;
-      $('#zoom').oninput = (e) => im && move(e.target.value / 100, k.x, k.y);
-      $('#turn').onclick = () => { change({ land: !k.land, z: 1, x: 0, y: 0 }); fit(); panel(); };
+    swapping = false;
+    const k = it(); press(app, 'tool', tool); opts.className = `opts ${tool}${mini ? '' : ' tall'}`;
+    if (tool === 'grid') {
+      const { collage: c } = doc(), t = templateFor(c.tpl, items.length), n = pagesOf(doc(), items.length).length;
+      opts.innerHTML = `<div class="strip tpls">${TEMPLATES.filter((q) => q.strip || q.n <= items.length).map((q) => `<button type="button" data-tpl="${q.id}" aria-label="${q.name}">${tplIcon(q, c.land)}</button>`).join('')}</div>${t.strip ? '' : seg('land', [{ id: '1', name: 'ورقة عرضية' }, { id: '', name: 'ورقة طولية' }], c.land ? '1' : '', 'اتجاه الورقة')}<p class="dim">${t.name}، ${photosText(items.length)} على ${onSheets(n)}.${items.length < 4 ? ' أضف صورًا لتظهر قوالب أكثر.' : ''}</p>`;
+      press(opts, 'tpl', t.id);
+      const on = $('.tpls [aria-pressed=true]'), row = $('.tpls'); row.scrollLeft += on.getBoundingClientRect().left - row.getBoundingClientRect().left - row.clientWidth / 2 + 33;
+      const redo = (o) => { setCollage(o); hit = null; panel(); fit(); loadPage(); };
+      $$('[data-tpl]').forEach((b) => { b.onclick = () => redo({ tpl: b.dataset.tpl }); });
+      $$('[data-seg=land] button').forEach((b) => { b.onclick = () => redo({ land: !!b.dataset.v }); });
+    } else if (tool === 'crop') {
+      const z = mini ? k.z : crop().z, f = full && fullOf(k);
+      opts.innerHTML = `${full ? seg('fit', [{ id: 'fill', name: 'املأ الورقة' }, { id: 'all', name: 'أظهر الصورة كلها' }], doc().fit, 'ملاءمة الصورة') : ''}${whole() ? '<p class="dim">تظهر الصورة دون أي قص، وقد يبقى هامش فارغ حولها. يُطبّق على كل الصور.</p>' : `<label for="zoom"><span>التكبير</span><output id="zv" dir="ltr">${Math.round(z * 100)}%</output></label><input id="zoom" type="range" min="100" max="${ZMAX * 100}" value="${z * 100}">`}<div class="three">${collage ? `<button type="button" class="soft" id="swap"${items.length < 2 ? ' disabled' : ''}>بدّل المكان</button>` : `<button type="button" class="soft" id="turn">${mini ? (k.land ? 'بطاقة طولية' : 'بطاقة عرضية') : f.land ? 'ورقة طولية' : 'ورقة عرضية'}</button>`}<button type="button" class="soft" id="reset">إعادة الضبط</button><button type="button" class="soft" id="del">حذف الصورة</button></div>${collage ? '<p class="dim">اضغط أي صورة في الورقة لتختارها، ثم اسحبها لضبط موضعها.</p>' : ''}`;
+      if ($('#zoom')) $('#zoom').oninput = (e) => { if (im) { const c = crop(); move(e.target.value / 100, c.x, c.y); } };
+      if (collage) $('#swap').onclick = () => {
+        const set = (on) => { swapping = on; $('#swap')?.setAttribute('aria-pressed', String(on)); };
+        set(!swapping); closeTip?.();
+        if (swapping) closeTip = toast('اضغط الصورة التي تريد التبديل معها', 'إلغاء', () => set(false));
+      };
+      else $('#turn').onclick = () => { change(mini ? { land: !k.land, z: 1, x: 0, y: 0 } : { full: { ...k.full, land: !f.land, z: 1, x: 0, y: 0 } }); fit(); panel(); };
+      $$('[data-seg=fit] button').forEach((b) => { b.onclick = () => { store.set('fit', b.dataset.v); panel(); paint(); }; });
       $('#reset').onclick = () => im && move(1, 0, 0);
       $('#del').onclick = remove;
     } else if (tool === 'look') {
-      opts.innerHTML = `<div class="strip">${LOOKS.map((l) => `<button type="button" data-look="${l.id}"><canvas></canvas>${l.name}</button>`).join('')}</div><div class="line"><label for="amt">الشدة</label><input id="amt" type="range" min="0" max="100" value="${k.amt}"><button type="button" class="soft" id="all">تطبيق على الكل</button></div>`;
+      opts.innerHTML = `<div class="strip">${LOOKS.map((l) => `<button type="button" data-look="${l.id}"><canvas></canvas>${l.name}</button>`).join('')}</div><div class="line"><label for="amt">الشدة</label><input id="amt" type="range" min="0" max="100" value="${k.amt}"><button type="button" class="soft" id="all">تطبيق على الكل</button></div>${collage ? '<p class="dim">يتغيّر طابع الصورة المختارة فقط.</p>' : ''}`;
       press(opts, 'look', k.look);
       if (im) LOOKS.forEach((l) => { const x = square($(`[data-look=${l.id}] canvas`), im, 132); x.putImageData(applyLook(x.getImageData(0, 0, 132, 132), l.id, 1), 0, 0); });
       $$('[data-look]').forEach((b) => { b.onclick = () => { change({ look: b.dataset.look }); press(opts, 'look', b.dataset.look); }; });
       $('#amt').oninput = (e) => change({ amt: +e.target.value });
       $('#all').onclick = () => all(['look', 'amt']);
     } else if (tool === 'frame') {
-      opts.innerHTML = `<div class="frames">${FRAMES.map((f) => `<button type="button" data-frame="${f.id}"><i class="f-${f.id}"></i>${f.name}</button>`).join('')}</div><button type="button" class="soft" id="all">تطبيق على الكل</button>`;
-      press(opts, 'frame', k.frame);
-      $$('[data-frame]').forEach((b) => { b.onclick = () => { change({ frame: b.dataset.frame }); press(opts, 'frame', b.dataset.frame); }; });
-      $('#all').onclick = () => all(['frame']);
-    } else {
-      opts.innerHTML = `<div class="pair"><div><label for="cap">عبارة أسفل الصورة</label><input id="cap" type="text" maxlength="28" enterkeyhint="done" autocomplete="off" placeholder="مثال: أول يوم مدرسة"></div><div><label for="date">التاريخ</label><input id="date" type="date"></div></div>${seg('font', FONTS, k.font || 'ruqaa', 'خط العبارة')}${seg('cal', CALS, k.cal, 'التقويم')}`;
-      const cap = $('#cap'), date = $('#date'); cap.value = k.cap; date.value = k.date; date.disabled = !k.cal;
-      cap.oninput = () => change({ cap: cap.value });
-      cap.onkeydown = (e) => { if (e.key === 'Enter') cap.blur(); };
-      date.onchange = () => { if (date.value) change({ date: date.value }); else date.value = k.date; };
-      $$('[data-seg=font] button').forEach((b) => {
+      const c = doc().collage, val = mini ? k.frame : full ? fullOf(k).frame : c.bg;
+      opts.innerHTML = `<div class="frames">${[...(full ? [{ id: 'none', name: 'بلا' }] : []), ...FRAMES].map((f) => `<button type="button" data-frame="${f.id}"><i class="f-${f.id}"></i>${f.name}</button>`).join('')}</div>${collage ? `<div class="two"><div><h3>المسافة</h3>${seg('gap', [{ id: '0', name: 'بلا' }, { id: '3', name: 'رفيعة' }, { id: '6', name: 'عريضة' }], String(c.gap), 'المسافة بين الصور')}</div><div><h3>الزوايا</h3>${seg('round', [{ id: '0', name: 'حادة' }, { id: '3', name: 'دائرية' }], String(c.round), 'زوايا الصور')}</div></div>` : '<button type="button" class="soft" id="all">تطبيق على الكل</button>'}`;
+      press(opts, 'frame', val);
+      $$('[data-frame]').forEach((b) => {
         b.onclick = () => {
-          // الصور القادمة تبدأ بآخر خط اختاره المستخدم
-          change({ font: b.dataset.v }); store.set('font', b.dataset.v); press($('[data-seg=font]'), 'v', b.dataset.v);
-          if (items.some((x) => (x.font || 'ruqaa') !== b.dataset.v)) closeTip = toast('تغيّر خط هذه الصورة', 'تطبيق على الكل', () => { all(['font'], k); panel(); paint(); });
+          const v = b.dataset.frame; press(opts, 'frame', v);
+          if (mini) change({ frame: v }); else if (full) change({ full: { ...it().full, frame: v } }); else { setCollage({ bg: v }); paint(); }
         };
       });
-      $$('[data-seg=cal] button').forEach((b) => { b.onclick = () => { change({ cal: b.dataset.v }); press($('[data-seg=cal]'), 'v', b.dataset.v); date.disabled = !b.dataset.v; }; });
+      for (const s of ['gap', 'round']) $$(`[data-seg=${s}] button`).forEach((b) => { b.onclick = () => { setCollage({ [s]: +b.dataset.v }); press($(`[data-seg=${s}]`), 'v', b.dataset.v); paint(); }; });
+      if (mini) $('#all').onclick = () => all(['frame']);
+      if (full) $('#all').onclick = () => all([], it(), (x) => fullOf(x).frame, (x, frame) => { x.full = { ...x.full, frame }; });
+    } else {
+      const k = collage ? doc().collage : { ...it(), ...(full ? { cal: fullOf(it()).cal } : {}) };
+      const change2 = (o) => { if (collage) { setCollage(o); paint(); } else change(full && 'cal' in o ? { full: { ...it().full, cal: o.cal } } : o); };
+      opts.innerHTML = `<div class="pair"><div><label for="cap">${collage ? 'عبارة أسفل الورقة' : 'عبارة أسفل الصورة'}</label><input id="cap" type="text" maxlength="${mini ? 28 : 40}" enterkeyhint="done" autocomplete="off" placeholder="مثال: أول يوم مدرسة"></div><div><label for="date">التاريخ</label><input id="date" type="date"></div></div>${seg('font', FONTS, k.font || 'ruqaa', 'خط العبارة')}${seg('cal', CALS, k.cal, 'التقويم')}`;
+      const cap = $('#cap'), date = $('#date'); cap.value = k.cap; date.value = k.date; date.disabled = !k.cal;
+      cap.oninput = () => change2({ cap: cap.value });
+      cap.onkeydown = (e) => { if (e.key === 'Enter') cap.blur(); };
+      date.onchange = () => { if (date.value) change2({ date: date.value }); else date.value = k.date; };
+      $$('[data-seg=font] button').forEach((b) => {
+        b.onclick = () => {
+          const src = it();
+          // الصور القادمة تبدأ بآخر خط اختاره المستخدم
+          change2({ font: b.dataset.v }); if (!collage) store.set('font', b.dataset.v); press($('[data-seg=font]'), 'v', b.dataset.v);
+          if (!collage && items.some((x) => (x.font || 'ruqaa') !== b.dataset.v)) closeTip = toast('تغيّر خط هذه الصورة', 'تطبيق على الكل', () => { all(['font'], src); panel(); paint(); });
+        };
+      });
+      $$('[data-seg=cal] button').forEach((b) => { b.onclick = () => { change2({ cal: b.dataset.v }); press($('[data-seg=cal]'), 'v', b.dataset.v); date.disabled = !b.dataset.v; }; });
     }
   }
+  $$('[data-seg=format] button').forEach((b) => {
+    b.onclick = () => {
+      const v = b.dataset.v; if (v === format) return;
+      store.set('format', v); tool = v === 'collage' ? 'grid' : 'crop'; go('edit'); $(`[data-seg=format] [data-v=${v}]`)?.focus({ preventScroll: true });
+    };
+  });
   $$('[data-tool]').forEach((b) => { b.onclick = () => { tool = b.dataset.tool; panel(); }; });
 
   // سحب بإصبع، وتكبير بإصبعين
   const pts = new Map(); let base = null;
   const start = () => {
-    const p = [...pts.values()], k = it(); if (!p.length) { base = null; return; }
+    const p = [...pts.values()]; if (!p.length || !im) { base = null; return; }
+    const k = crop();
     base = { cx: p.reduce((s, q) => s + q.x, 0) / p.length, cy: p.reduce((s, q) => s + q.y, 0) / p.length, d: p[1] ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0, z: k.z, x: k.x, y: k.y };
   };
-  cv.onpointerdown = (e) => { if (!im || pts.size > 1) return; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); start(); };
+  const pick2 = (e) => {
+    const r = cv.getBoundingClientRect(), x = ((e.clientX - r.left) / r.width) * L.w, y = ((e.clientY - r.top) / r.height) * L.h;
+    const p = L.photos.find(({ rect: q }) => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+    if (!p) return false;
+    if (swapping || p.i !== cur) { const was = swapping; tap(p.i); if (was) return false; }
+    hit = L.photos.find((q) => q.i === cur && q.rect.x === p.rect.x && q.rect.y === p.rect.y) || null;
+    return true;
+  };
+  cv.onpointerdown = (e) => { if (collage && !pts.size && !pick2(e)) return; if (!im || pts.size > 1) return; cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); start(); };
   cv.onpointermove = (e) => {
     if (!pts.has(e.pointerId) || !base) return;
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const p = [...pts.values()], mm = CARD.w / width, r = cv.getBoundingClientRect(), k = it(), win = windowSize(k.land);
+    const p = [...pts.values()], mm = (mini ? CARD.w : L.w) / width, r = cv.getBoundingClientRect(), v = win();
     const cx = p.reduce((s, q) => s + q.x, 0) / p.length, cy = p.reduce((s, q) => s + q.y, 0) / p.length;
     const z = Math.min(ZMAX, Math.max(1, base.d && p[1] ? base.z * Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / base.d : base.z)), q = z / base.z;
     // نثبّت النقطة الواقعة بين الإصبعين. مركز النافذة بإحداثيات الشاشة:
-    const wx = r.left + (k.land ? CARD.h - CARD.win.y - CARD.win.h + win.w / 2 : CARD.win.x + win.w / 2) / mm;
-    const wy = r.top + (k.land ? CARD.win.x + win.h / 2 : CARD.win.y + win.h / 2) / mm;
+    const wx = r.left + v.cx / mm, wy = r.top + v.cy / mm;
     move(z, (cx - wx) * mm - ((base.cx - wx) * mm - base.x) * q, (cy - wy) * mm - ((base.cy - wy) * mm - base.y) * q);
   };
   cv.onpointerup = cv.onpointercancel = (e) => { pts.delete(e.pointerId); start(); };
-  cv.addEventListener('wheel', (e) => { e.preventDefault(); if (im) move(it().z * Math.exp(-e.deltaY / 400), it().x, it().y); }, { passive: false });
-  cv.onkeydown = (e) => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d && im) { e.preventDefault(); move(it().z, it().x + d[0], it().y + d[1]); } };
+  cv.addEventListener('wheel', (e) => { e.preventDefault(); if (im) { const c = crop(); move(c.z * Math.exp(-e.deltaY / 400), c.x, c.y); } }, { passive: false });
+  cv.onkeydown = (e) => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (d && im) { e.preventDefault(); const c = crop(); move(c.z, c.x + d[0], c.y + d[1]); } };
   leave = () => { ro.disconnect(); closeTip?.(); };
   fontsReady().then(paint); thumbs(); select(cur);
 }
@@ -216,34 +313,42 @@ function edit() {
 // ---------- الطباعة
 function print() {
   if (!items.length) return go('home');
-  const n = items.length, pages = Math.ceil(n / 2), odd = n % 2 === 1, c = store.cal();
+  const n = items.length, d = doc(), mini = d.format === 'mini', plan = () => pagesOf(d, n, store.get('odd')), pages = plan().length, odd = mini && n % 2 === 1, c = store.cal();
+  const lays = mini ? [] : plan().map((p) => pageLayout(d, items, p)), cuts = mini || lays.some((l) => l.cuts.length);
   app.innerHTML = `<div class="print"><header><a href="#edit" aria-label="رجوع">${icon('back')}</a><h1>معاينة الطباعة</h1><span></span></header>
-<main><p class="dim">${photosText(n)} على ${onSheets(pages)} من <bdi>RP-108</bdi></p>${'<div class="sheet slot"></div>'.repeat(pages)}</main>
+<main><p class="dim">${photosText(n)} على ${onSheets(pages)} من <bdi>RP-108</bdi></p>${plan().map((_, i) => `<div class="sheet slot${lays[i] && !lays[i].land ? ' up' : ''}"></div>`).join('')}</main>
 <footer>${odd ? seg('odd', [{ id: 'repeat', name: 'كرّر الصورة الأخيرة' }, { id: 'blank', name: 'اترك مكانها فارغًا' }], store.get('odd'), 'المكان المتبقي') : ''}
-<button type="button" class="switch" role="switch">علامات القص<i></i></button>
-<a class="calrow" href="#calibrate"><span>${c?.ok ? 'مقاس البطاقة <bdi>54 × 86</bdi> ملم' : c ? 'لم تتحقق من المعايرة بعد' : 'لم تُعاير الطابعة، فالمقاس غير مضمون'}</span><b>${c?.ok ? 'مراجعة المعايرة' : c ? 'أكملها الآن' : 'عايرها الآن'}</b></a>
+${cuts ? '<button type="button" class="switch" role="switch">علامات القص<i></i></button>' : ''}
+<a class="calrow" href="#calibrate"><span>${c?.ok ? (mini ? 'مقاس البطاقة <bdi>54 × 86</bdi> ملم' : 'مقاس الورقة <bdi>100 × 148</bdi> ملم') : c ? 'لم تتحقق من المعايرة بعد' : mini ? 'لم تُعاير الطابعة، فالمقاس غير مضمون' : 'قد تقص الطابعة جزءًا من الحواف'}</span><b>${c?.ok ? 'مراجعة المعايرة' : c ? 'أكملها الآن' : 'عايرها الآن'}</b></a>
 <button type="button" class="main" id="save" disabled></button><button type="button" class="link">لم يظهر خيار الحفظ؟</button></footer></div>`;
   let files = [], run = 0;
   const saveBtn = $('#save'), sw = $('.switch');
   const label = pages === 1 ? 'احفظ الورقة في الصور' : pages === 2 ? 'احفظ الورقتين في الصور' : `احفظ ${sheetsText(pages)} في الصور`;
+  const show = (el, p) => { el.setAttribute('role', 'img'); el.setAttribute('aria-label', `الورقة ${p + 1}`); $$('.slot')[p].replaceChildren(el); };
+  const png = async (canvas, p) => { const f = new File([await canvasToPng(canvas)], `MiniPrint-${today()}-${p + 1}.png`, { type: 'image/png' }); canvas.width = 0; return f; };
   async function build() {
     const r = ++run; files = []; saveBtn.disabled = true; saveBtn.textContent = 'تجهيز الأوراق…';
-    sw.setAttribute('aria-checked', String(store.get('marks')));
+    sw?.setAttribute('aria-checked', String(store.get('marks')));
     await fontsReady();
     const out = [];
     try {
       for (let p = 0; p < pages; p++) {
-        const pair = [items[p * 2], items[p * 2 + 1] || (store.get('odd') === 'repeat' ? items[p * 2] : null)], cards = [];
+        if (!mini) {
+          const file = await pageSheet(lays[p], items, image, d.format, store.calOrNone(), store.get('marks'));
+          if (r !== run || !saveBtn.isConnected) return;
+          show(paperPreview(file, store.calOrNone(), !lays[p].land), p);
+          out.push(await png(file, p)); continue;
+        }
+        const pair = plan()[p].map((i) => (i === null ? null : items[i])), cards = [];
         for (const it of pair) cards.push(it && { item: it, image: await image(it.id) });
         if (r !== run || !saveBtn.isConnected) return;
         // المعاينة هي الورقة كما ستخرج من الطابعة، والملف يحمل التعويض
         const view = photoSheet(cards, undefined, store.get('marks'));
         const small = document.createElement('canvas'); small.width = 1050; small.height = Math.round(1050 * SHEET.h / SHEET.w);
         const x = small.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(view, 0, 0, small.width, small.height); view.width = 0;
-        small.setAttribute('role', 'img'); small.setAttribute('aria-label', `الورقة ${p + 1}`);
-        $$('.slot')[p].replaceChildren(small);
+        show(small, p);
         const full = photoSheet(cards, store.calOrNone(), store.get('marks'));
-        out.push(new File([await canvasToPng(full)], `MiniPrint-${today()}-${p + 1}.png`, { type: 'image/png' })); full.width = 0;
+        out.push(await png(full, p));
       }
     } catch { if (r === run) { saveBtn.textContent = 'تعذّر تجهيز الأوراق'; toast('تعذّر تجهيز الأوراق. جرّب عددًا أقل من الصور'); } return; }
     if (r !== run) return;
@@ -253,11 +358,11 @@ function print() {
     if (!ok) return;
     const how = { photos: ['افتح الورقة في تطبيق الصور', 'اختر مشاركة، ثم طباعة'], canon: ['افتح تطبيق Canon واختر الورقة'], card: ['انقل الأوراق إلى بطاقة الذاكرة وأدخلها في الطابعة'] }[store.get('path')];
     const v = await sheet(`<h2>${pages === 1 ? 'الورقة جاهزة' : pages === 2 ? 'الورقتان جاهزتان' : 'الأوراق جاهزة'} للطباعة</h2><ol>${[...how, 'استخدم إعدادات ورقة المعايرة نفسها', 'اطبع نسخة واحدة من كل ورقة'].map((s) => `<li>${s}</li>`).join('')}</ol><button class="main" value="ok">فهمت</button><button class="soft" value="clear">أنهِ الدفعة واحذف صورها من التطبيق</button>`);
-    if (v === 'clear') { store.dropPhotos(items.map((i) => i.id)).catch(() => {}); items = []; cache.clear(); await flush(); go('home'); }
+    if (v === 'clear') { store.dropPhotos(items.map((i) => i.id)).catch(() => {}); items = []; newBatch(); cache.clear(); await flush(); go('home'); }
   };
   saveBtn.onclick = async () => done(files.length && await saveImages(files));
   $('.link').onclick = async () => done(files.length && await saveByHand(files));
-  sw.onclick = () => { store.set('marks', !store.get('marks')); build(); };
+  if (sw) sw.onclick = () => { store.set('marks', !store.get('marks')); build(); };
   $$('[data-seg=odd] button').forEach((b) => { b.onclick = () => { store.set('odd', b.dataset.v); press(app, 'v', b.dataset.v); build(); }; });
   leave = () => { run++; };
   build();

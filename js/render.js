@@ -1,4 +1,5 @@
 import { SHEET, PPM, PX, CARD, BANK, SLOTS, STEP, MAX_CROP, NO_CAL, paperToFile, place, windowSize } from './geometry.js';
+import { cropOf } from './layout.js';
 import { applyLook } from './looks.js';
 
 const INK = '#1f1c22';
@@ -33,14 +34,10 @@ export function drawCard(ctx, item, image, res, bleed = 0) {
   ctx.save();
   ctx.beginPath(); ctx.rect(-bleed, -bleed, CARD.w + 2 * bleed, CARD.h + 2 * bleed); ctx.clip();
   ctx.fillStyle = fr.bg; ctx.fillRect(-bleed, -bleed, CARD.w + 2 * bleed, CARD.h + 2 * bleed);
-  if (fr.dots) {
-    ctx.fillStyle = fr.dots; ctx.beginPath();
-    for (let y = -1.35; y < CARD.h + 3; y += 2.7) for (let x = -1.35; x < CARD.w + 3; x += 2.7) { ctx.moveTo(x + .38, y); ctx.arc(x, y, .38, 0, 7); }
-    ctx.fill();
-  }
+  drawDots(ctx, fr, -1.35, CARD.w + 3, CARD.h + 3);
   const ws = windowSize(item.land), off = mk(ws.w * res, ws.h * res);
   const o = off.getContext('2d', { willReadFrequently: true });
-  const p = place(image.width, image.height, item.land, item.z, item.x, item.y);
+  const p = place(image.width, image.height, ws, item.z, item.x, item.y);
   o.imageSmoothingQuality = 'high';
   o.scale(off.width / ws.w, off.height / ws.h);
   o.drawImage(image, (ws.w - p.w) / 2 + p.x, (ws.h - p.h) / 2 + p.y, p.w, p.h);
@@ -53,26 +50,127 @@ export function drawCard(ctx, item, image, res, bleed = 0) {
   drawCaption(ctx, item, fr);
   ctx.restore();
 }
-function drawCaption(ctx, item, fr) {
-  const cap = item.cap.trim(), date = item.cal ? formatDate(item.date, item.cal) : '';
+function drawDots(ctx, fr, from, w, h) {
+  if (!fr.dots) return;
+  ctx.fillStyle = fr.dots; ctx.beginPath();
+  for (let y = from; y < h; y += 2.7) for (let x = from; x < w; x += 2.7) { ctx.moveTo(x + .38, y); ctx.arc(x, y, .38, 0, 7); }
+  ctx.fill();
+}
+const drawCaption = (ctx, item, fr) => drawText(ctx, { ...item, cx: CARD.w / 2, mid: 77.5, max: 47, scale: 1 }, fr);
+/** عبارة وتاريخ حول النقطة (cx, mid). over: نص أبيض فوق الصورة. */
+function drawText(ctx, t, fr) {
+  const cap = t.cap.trim(), date = t.cal ? formatDate(t.date, t.cal) : '', k = t.scale;
   if (!cap && !date) return;
-  const cx = CARD.w / 2, mid = 77.5;
+  ctx.save();
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = 'rtl';
-  const f = FONTS.find((k) => k.id === item.font) || FONTS[0];
-  let size = f.size;
+  const f = FONTS.find((x) => x.id === t.font) || FONTS[0], small = `${t.over ? 500 : 400} ${2.5 * k}px ${UI}`;
+  let size = f.size * k;
   ctx.font = `${f.weight} ${size}px ${f.css}`;
   const cw = cap ? ctx.measureText(cap).width : 0;
-  if (cw > 47) size *= 47 / cw;
-  ctx.font = `2.5px ${UI}`;
+  if (cw > t.max) size *= t.max / cw;
+  ctx.font = small;
   const dw = date ? ctx.measureText(date).width : 0;
-  if (fr.dots) {
-    const w = Math.max(Math.min(cw, 47), dw) + 5, h = cap && date ? 13 : 8.5;
-    ctx.fillStyle = fr.bg; ctx.beginPath(); ctx.roundRect(cx - w / 2, mid - h / 2, w, h, 2); ctx.fill();
+  if (fr.dots && !t.over) {
+    const w = Math.max(Math.min(cw, t.max), dw) + 5, h = (cap && date ? 13 : 8.5) * k;
+    ctx.fillStyle = fr.bg; ctx.beginPath(); ctx.roundRect(t.cx - w / 2, t.mid - h / 2, w, h, 2); ctx.fill();
   }
-  ctx.fillStyle = fr.ink;
-  if (cap) { ctx.font = `${f.weight} ${size}px ${f.css}`; ctx.fillText(cap, cx, date ? mid - 1.9 : mid); }
-  if (date) { ctx.font = `2.5px ${UI}`; ctx.fillText(date, cx, cap ? mid + 4 : mid); }
+  ctx.fillStyle = t.over ? '#fff' : fr.ink;
+  if (cap) { ctx.font = `${f.weight} ${size}px ${f.css}`; ctx.fillText(cap, t.cx, date ? t.mid - 1.9 * k : t.mid); }
+  if (date) { ctx.font = small; ctx.fillText(date, t.cx, cap ? t.mid + 4 * k : t.mid); }
+  ctx.restore();
 }
+
+// ---------- صورة كاملة وكولاج
+const BLEED = 8; // امتداد خارج حدود الورقة، تقصه الطابعة
+const frameOf = (id) => FRAMES.find((f) => f.id === id) || FRAMES[0];
+export function drawBack(ctx, l) {
+  const fr = frameOf(l.bg);
+  ctx.fillStyle = fr.bg; ctx.fillRect(-BLEED, -BLEED, l.w + 2 * BLEED, l.h + 2 * BLEED);
+  drawDots(ctx, fr, -BLEED, l.w + BLEED, l.h + BLEED);
+}
+/** cache اختياري: يحفظ الصور المعالجة كي لا يُعاد حساب الخلايا التي لم تتغير أثناء السحب. */
+export function drawPhoto(ctx, l, part, item, image, format, res, cache) {
+  let r = part.rect;
+  if (part.fit === 'all') {
+    const s = Math.min(r.w / image.width, r.h / image.height), w = image.width * s, h = image.height * s;
+    r = { x: r.x + (r.w - w) / 2, y: r.y + (r.h - h) / 2, w, h };
+  }
+  const paint = (q) => {
+    const c = part.fit === 'all' ? { z: 1, x: 0, y: 0 } : cropOf(item, format, q);
+    const k = Math.min(res, Math.sqrt(4.2e6 / (q.w * q.h))); // حد لذاكرة الآيفون، ويبقى فوق 300 DPI
+    const key = [item.id, item.look, item.amt, c.z, c.x, c.y, q.w, q.h, k, image.width].join();
+    let off = cache?.old.get(key);
+    if (!off) {
+      off = mk(q.w * k, q.h * k);
+      const o = off.getContext('2d', { willReadFrequently: true }), p = place(image.width, image.height, q, c.z, c.x, c.y);
+      o.imageSmoothingQuality = 'high'; o.scale(off.width / q.w, off.height / q.h);
+      o.drawImage(image, (q.w - p.w) / 2 + p.x, (q.h - p.h) / 2 + p.y, p.w, p.h);
+      if (item.look !== 'none') o.putImageData(applyLook(o.getImageData(0, 0, off.width, off.height), item.look, item.amt / 100), 0, 0);
+    }
+    cache?.now.set(key, off);
+    ctx.imageSmoothingQuality = 'high'; ctx.drawImage(off, q.x, q.y, q.w, q.h);
+  };
+  const e = .01, L = r.x < e, T = r.y < e, R = r.x + r.w > l.w - e, B = r.y + r.h > l.h - e;
+  if (!cache && part.fit !== 'all' && (L || T || R || B)) {
+    // الصورة تلامس حافة الورقة: نمدها خارجها فقط، حتى لا يظهر خيط أبيض
+    ctx.save(); ctx.beginPath(); ctx.rect(-BLEED, -BLEED, l.w + 2 * BLEED, l.h + 2 * BLEED); ctx.rect(0, 0, l.w, l.h); ctx.clip('evenodd');
+    paint({ x: r.x - (L ? BLEED : 0), y: r.y - (T ? BLEED : 0), w: r.w + (L ? BLEED : 0) + (R ? BLEED : 0), h: r.h + (T ? BLEED : 0) + (B ? BLEED : 0) });
+    ctx.restore();
+  }
+  ctx.save();
+  if (part.round) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, Math.min(part.round, r.w / 2, r.h / 2)); ctx.clip(); }
+  paint(r);
+  ctx.restore();
+}
+export function drawTexts(ctx, l) {
+  for (const t of l.texts) {
+    if (t.over) {
+      const g = ctx.createLinearGradient(0, l.h - 34, 0, l.h);
+      g.addColorStop(0, 'rgb(0 0 0 / 0)'); g.addColorStop(1, 'rgb(0 0 0 / .55)');
+      ctx.fillStyle = g; ctx.fillRect(-BLEED, l.h - 34, l.w + 2 * BLEED, 34 + BLEED);
+    }
+    drawText(ctx, t, frameOf(l.bg));
+  }
+}
+/** معاينة سريعة على شاشة التحرير. images: Map من رقم الصورة إلى الصورة. */
+export function pageCanvas(l, items, images, format, width, canvas, sel) {
+  const dpr = Math.min(3, window.devicePixelRatio || 1), k = width / l.w, res = k * dpr;
+  canvas.width = Math.round(l.w * res); canvas.height = Math.round(l.h * res);
+  canvas.style.width = l.w * k + 'px'; canvas.style.height = l.h * k + 'px';
+  const ctx = canvas.getContext('2d'), cache = { old: canvas._parts || new Map(), now: new Map() };
+  ctx.scale(res, res); drawBack(ctx, l);
+  for (const p of l.photos) {
+    const im = images.get(items[p.i].id);
+    if (im) drawPhoto(ctx, l, p, items[p.i], im, format, res, cache);
+    else { ctx.fillStyle = '#d9d2cb'; ctx.fillRect(p.rect.x, p.rect.y, p.rect.w, p.rect.h); }
+  }
+  canvas._parts = cache.now;
+  drawTexts(ctx, l);
+  if (sel != null) {
+    ctx.strokeStyle = '#c8322b'; ctx.lineWidth = 2.5 / k;
+    for (const { i, rect: r, round } of l.photos) if (i === sel) { const o = 1.25 / k; ctx.beginPath(); ctx.roundRect(r.x + o, r.y + o, r.w - 2 * o, r.h - 2 * o, Math.max(0, round - o)); ctx.stroke(); }
+  }
+}
+/** ورقة كاملة للطباعة. load يحمّل صورة واحدة في كل مرة حفاظاً على الذاكرة. */
+export async function pageSheet(l, items, load, format, cal, marks) {
+  const [c, ctx] = sheetCanvas();
+  toPaper(ctx, cal);
+  if (!l.land) { ctx.translate(0, SHEET.h); ctx.rotate(-Math.PI / 2); }
+  drawBack(ctx, l);
+  for (const p of l.photos) drawPhoto(ctx, l, p, items[p.i], await load(items[p.i].id), format, PPM * 2);
+  drawTexts(ctx, l);
+  if (marks) { ctx.strokeStyle = frameOf(l.bg).ink; ctx.lineWidth = .2; ctx.beginPath(); for (const [x, y, X, Y] of l.cuts) { ctx.moveTo(x, y); ctx.lineTo(X, Y); } ctx.stroke(); }
+  return c;
+}
+/** يستخرج من ملف الطباعة ما سيظهر على الورق، بالاتجاه الصحيح للعين. */
+export function paperPreview(file, cal, upright) {
+  const m = paperToFile(cal), W = 1050, H = Math.round((W * SHEET.h) / SHEET.w), s = upright ? mk(H, W) : mk(W, H), x = s.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  if (upright) { x.translate(H, 0); x.rotate(Math.PI / 2); }
+  x.drawImage(file, m.e, m.f, SHEET.w * m.a, SHEET.h * m.d, 0, 0, W, H);
+  return s;
+}
+
 /** بطاقة للعرض على الشاشة، تُدار إذا كانت عرضية. width = عرض البطاقة العمودية ببكسلات الشاشة. */
 export function cardCanvas(item, image, width, canvas = mk(1, 1)) {
   const dpr = Math.min(3, window.devicePixelRatio || 1), k = width / CARD.w;

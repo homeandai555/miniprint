@@ -4,6 +4,7 @@ import { deflateSync } from 'node:zlib';
 import * as g from '../js/geometry.js';
 import { withDpi } from '../js/png.js';
 import { photoDate } from '../js/exif.js';
+import * as L from '../js/layout.js';
 import { applyLook, LOOKS } from '../js/looks.js';
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 
@@ -34,7 +35,7 @@ test('التصحيح الدقيق يلغي الفرق المقيس ويبقي ا
 });
 test('الصورة تغطي النافذة دائماً', () => {
   for (const land of [true, false]) for (const [w, h] of [[3000, 4000], [4000, 3000], [5000, 900]]) {
-    const win = g.windowSize(land), p = g.place(w, h, land, 1.3, 999, -999);
+    const win = g.windowSize(land), p = g.place(w, h, win, 1.3, 999, -999);
     assert.ok((p.w - win.w) / 2 - Math.abs(p.x) > -1e-9 && (p.h - win.h) / 2 - Math.abs(p.y) > -1e-9);
   }
 });
@@ -66,4 +67,33 @@ test('ملف العمل دون إنترنت سليم، وكل ملفاته مو�
   const list = new Function('self', src + '\nreturn [...FILES, ...FONTS];')({ addEventListener() {} });
   for (const f of list) assert.ok(existsSync(new URL(f, root)), f);
   for (const d of ['js', 'fonts']) for (const f of readdirSync(new URL(d, root))) if (!f.endsWith('.txt')) assert.ok(list.includes(`${d}/${f}`), f);
+});
+const it = (o) => ({ cap: '', cal: '', date: '2026-01-01', land: true, z: 1, x: 0, y: 0, ...o });
+const doc = (format, c = {}, fit = 'fill') => ({ format, fit, collage: { ...L.COLLAGE, ...c } });
+test('كل قوالب الكولاج داخل الورقة دون تداخل، بكل عدد واتجاه ومسافة', () => {
+  for (const t of [...L.TEMPLATES, { id: null }]) for (let n = 1; n <= 20; n++) for (const land of [true, false]) for (const gap of [0, 3, 8]) for (const cap of ['', 'يوم']) {
+    const d = doc('collage', { tpl: t.id, land, gap, cap }), items = Array.from({ length: n }, () => it()), pages = L.pagesOf(d, n);
+    assert.deepEqual([...new Set(pages.flat())], items.map((_, i) => i));
+    for (const p of pages) {
+      const l = L.pageLayout(d, items, p), P = l.photos.map((q) => q.rect);
+      assert.ok(p.every((i) => l.photos.some((q) => q.i === i)));
+      P.forEach((a, i) => {
+        assert.ok(a.w > 8 && a.h > 8 && a.x > -1e-6 && a.y > -1e-6 && a.x + a.w < l.w + 1e-6 && a.y + a.h < l.h + 1e-6, `${t.id} ${n}`);
+        P.slice(i + 1).forEach((b) => assert.ok(a.x + a.w < b.x + 1e-6 || b.x + b.w < a.x + 1e-6 || a.y + a.h < b.y + 1e-6 || b.y + b.h < a.y + 1e-6, `تداخل ${t.id} ${n}`));
+      });
+      for (const x of l.texts) assert.ok(P.every((a) => a.y + a.h <= x.mid - 5), 'النص فوق الصور');
+    }
+  }
+});
+test('الصورة الكاملة تملأ الورقة، والميني يبقى صورتين', () => {
+  const a = L.pageLayout(doc('full'), [it()], [0]).photos[0].rect, b = L.pageLayout(doc('full'), [it({ land: false })], [0]).photos[0].rect;
+  assert.deepEqual([a.w, a.h, b.w, b.h], [148, 100, 100, 148]);
+  assert.deepEqual(L.pagesOf(doc('mini'), 3), [[0, 1], [2, 2]]);
+  assert.deepEqual(L.pagesOf(doc('mini'), 3, 'blank'), [[0, 1], [2, null]]);
+  assert.equal(L.pagesOf(doc('full'), 3).length, 3);
+});
+test('قص كل مقاس مستقل عن الآخر', () => {
+  const p = it({ z: 1.5, x: 2 }), img = { width: 4000, height: 3000 };
+  Object.assign(p, L.cropPatch(p, 'full', { w: 148, h: 100 }, img, 2, 10, 5));
+  assert.equal(p.x, 2); near(L.cropOf(p, 'full', { w: 148, h: 100 }).x, 10); assert.equal(L.cropOf(p, 'collage', { w: 9, h: 9 }).z, 1);
 });

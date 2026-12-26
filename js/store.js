@@ -20,7 +20,7 @@ export const loadItems = async () => (await tx('meta', 'readonly', (s) => s.get(
 
 const KEY = 'miniprint.settings';
 export const PATHS = [{ id: 'photos', name: 'تطبيق الصور' }, { id: 'canon', name: 'تطبيق Canon' }, { id: 'card', name: 'بطاقة ذاكرة' }];
-const blank = { path: 'photos', marks: true, odd: 'repeat', font: 'ruqaa', cals: {} };
+const blank = { path: 'photos', marks: true, odd: 'repeat', font: 'ruqaa', format: 'mini', fit: 'fill', collage: {}, cals: {} };
 let settings = blank;
 try { settings = { ...blank, ...JSON.parse(localStorage.getItem(KEY)) }; } catch { /* أول استخدام */ }
 export const get = (k) => settings[k];
